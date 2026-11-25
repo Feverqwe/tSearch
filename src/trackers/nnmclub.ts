@@ -6,7 +6,8 @@
 // @downloadURL https://github.com/Feverqwe/tSearch/raw/master/src/trackers/nnmclub.js
 // @connect *://nnmclub.to/*
 // @require exKit
-// @version 1.1.4
+// @version 1.1.5
+// @requestMode tab
 // ==/UserScript==
 
 const code: PackagedTracker = {
@@ -18,7 +19,7 @@ const code: PackagedTracker = {
     description:
       'Торрент-трекер NNM-Club. Игры, фильмы, музыка mp3 и lossless, программы, отечественные и зарубежные сериалы, книги, мультфильмы и аниме. Рекомендации, обсуждение, рецензии и рейтинги.',
     downloadUrl: 'https://github.com/Feverqwe/tSearch/raw/master/src/trackers/nnmclub.js',
-    version: '1.1.4',
+    version: '1.1.5',
   },
   search: {
     url: 'https://nnmclub.to/forum/tracker.php',
@@ -48,7 +49,7 @@ const code: PackagedTracker = {
       pipeline: [{name: 'getText'}, {name: 'trim'}],
     },
     downloadUrl: {
-      selector: 'td:eq(4)>a',
+      selector: 'a[href^="download.php?id="], a[href*="/forum/download.php?id="]',
       pipeline: [{name: 'getProp', args: ['href']}],
     },
     seeds: {

@@ -1998,6 +1998,7 @@ interface CatalogueCase {
   searchPath: string | RegExp;
   queryField: string;
   method?: 'POST';
+  throughTab?: boolean;
   category?: string;
   section?: string;
   state?: 'login' | 'empty';
@@ -2013,6 +2014,30 @@ interface CatalogueCase {
 }
 
 const catalogueCases: CatalogueCase[] = [
+  {
+    id: 'nnmclub',
+    origin: 'https://nnmclub.to',
+    searchPath: '/forum/tracker.php',
+    queryField: 'nm',
+    throughTab: true,
+    rows: [
+      {
+        title: 'Open Source Release',
+        href: '/forum/viewtopic.php?t=42',
+        sizeBytes: 2 * 1024 ** 3,
+        seeds: '17',
+        peers: '4',
+        download: '/forum/download.php?id=80',
+      },
+      {
+        title: 'Release Without Download',
+        href: '/forum/viewtopic.php?t=43',
+        sizeBytes: 1024 ** 3,
+        seeds: '0',
+        peers: '0',
+      },
+    ],
+  },
   {
     id: 'rutracker',
     origin: 'https://rutracker.org',
@@ -2182,7 +2207,7 @@ for (const fixture of catalogueCases) {
         )
       : null;
     await worker.evaluate(
-      async ({id, definition}) => {
+      async ({id, definition, throughTab}) => {
         await chrome.storage.local.set({
           profileId: 'catalogue-fixture',
           lastCheckUpdateAt: Math.floor(Date.now() / 1000),
@@ -2194,24 +2219,31 @@ for (const fixture of catalogueCases) {
             {
               id: 'catalogue-fixture',
               name: 'Catalogue fixture',
-              trackers: [{id, options: {enableProxy: false}}],
+              trackers: [{id, options: throughTab ? {} : {enableProxy: false}}],
             },
           ],
         });
       },
-      {id: fixture.id, definition},
+      {id: fixture.id, definition, throughTab: fixture.throughTab},
     );
 
     const requests: {method: string; query: string | null}[] = [];
+    const requestOrigins: string[] = [];
     const route = (url: URL) =>
       url.origin === fixture.origin &&
       (typeof fixture.searchPath === 'string'
         ? url.pathname === fixture.searchPath
         : fixture.searchPath.test(url.pathname));
     await context.route(/^https?:\/\//, (unmocked) => unmocked.abort());
+    if (fixture.throughTab) {
+      await context.route(fixture.origin + '/', (landing) =>
+        landing.fulfill({contentType: 'text/html', body: '<title>Tracker site</title>'}),
+      );
+    }
     await context.route(route, async (intercepted) => {
       const request = intercepted.request();
       const url = new URL(request.url());
+      if (fixture.throughTab) requestOrigins.push(new URL(request.frame().url()).origin);
       const parameters =
         fixture.method === 'POST'
           ? new URLSearchParams(request.postData() ?? '')
@@ -2228,10 +2260,13 @@ for (const fixture of catalogueCases) {
     });
 
     const page = await context.newPage();
-    const response = page.waitForResponse((response) => route(new URL(response.url())));
+    const response = context.waitForEvent('response', {
+      predicate: (response) => route(new URL(response.url())),
+    });
     await page.goto(`${url}/index.html#/search?query=${encodeURIComponent(query)}`);
     await response;
     expect(requests).toEqual([{method: fixture.method ?? 'GET', query}]);
+    if (fixture.throughTab) expect(requestOrigins).toEqual([fixture.origin]);
 
     if (fixture.state === 'login') {
       await context.route(`${fixture.origin}/forum/login.php`, (route) =>
