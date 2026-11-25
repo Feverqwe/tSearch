@@ -1,8 +1,13 @@
-import {parse as parseContentType} from 'content-type';
 import {deserializeError} from 'serialize-error';
 
 import base64ToArrayBuffer from './base64ToArrayBuffer';
-import {ErrorWithCode, StatusCodeError} from './errors';
+import {decodeTrackerResponse} from './decodeTrackerResponse';
+import {
+  ErrorWithCode,
+  StatusCodeError,
+  requiresTrackerVerification,
+  trackerVerificationError,
+} from './errors';
 import {
   type TabProxyReply,
   type TabProxyRequest,
@@ -88,14 +93,7 @@ export default async function exKitRequest(
         'ORIGIN_IS_NOT_AVAILABLE',
       );
     }
-    const decoder = new TextDecoder(charset || responseCharset(response.headers) || 'utf-8');
-    return {
-      url: response.url,
-      statusCode: response.status,
-      statusText: response.statusText,
-      body: decoder.decode(arrayBuffer),
-      headers: Object.fromEntries(response.headers),
-    };
+    return decodeTrackerResponse(response, arrayBuffer, charset);
   } finally {
     const index = tracker.requests.indexOf(request);
     if (index !== -1) tracker.requests.splice(index, 1);
@@ -111,16 +109,6 @@ function allowedOrigin(value: string, connect: RegExp | null) {
     );
   }
   return origin;
-}
-
-function responseCharset(headers: Headers) {
-  const contentType = headers.get('Content-Type');
-  if (!contentType) return;
-  try {
-    return parseContentType(contentType).parameters.charset;
-  } catch (error) {
-    console.warn('Invalid tracker Content-Type', error);
-  }
 }
 
 function tabFetchRequest(request: TabProxyRequest): AbortableRequest {
@@ -196,6 +184,9 @@ function fetchRequest(
       } else {
         // CSP HTTP sources also allow HTTPS upgrades. Keep exact-origin checks for HTTP.
         response = await fetch(url, approvedOrigin ? {...init, redirect: 'error'} : init);
+      }
+      if (requiresTrackerVerification(response.headers)) {
+        throw trackerVerificationError(response.url || url);
       }
       if (!response.ok) throw new StatusCodeError(response.status, null, null, response);
       const {headers, status, statusText, url: responseUrl} = response;

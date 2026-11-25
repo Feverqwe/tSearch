@@ -83,8 +83,8 @@ async function applyActionOptions() {
   await Promise.all([
     chrome.action.setIcon({
       path: {
-        19: `assets/icons/icon_19${suffix}.png`,
-        38: `assets/icons/icon_38${suffix}.png`,
+        19: `/assets/icons/icon_19${suffix}.png`,
+        38: `/assets/icons/icon_38${suffix}.png`,
       },
     }),
     chrome.action.setPopup({popup: options.disablePopup ? '' : 'popup.html'}),

@@ -1,4 +1,4 @@
-import {useEffect, useId, useRef, useState} from 'react';
+import {type MouseEventHandler, useEffect, useId, useRef, useState} from 'react';
 
 import AnchoredPanel from './ui/AnchoredPanel';
 import Button from './ui/Button';
@@ -6,15 +6,19 @@ import Button from './ui/Button';
 interface TrackerStatusPanelProps {
   label: string;
   login?: {url?: string};
+  linkUrl?: string;
   errorMessage?: string;
   onRetry?: () => void;
+  onVisitSite?: MouseEventHandler<HTMLAnchorElement>;
 }
 
 export default function TrackerStatusPanel({
   label,
   login,
+  linkUrl,
   errorMessage,
   onRetry,
+  onVisitSite,
 }: TrackerStatusPanelProps) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -74,8 +78,14 @@ export default function TrackerStatusPanel({
         )}
       >
         <div className="tracker-status-panel__content" id={id}>
-          {login?.url ? (
-            <a href={login.url} target="_blank" rel="noopener">
+          {linkUrl ? (
+            <a
+              href={linkUrl}
+              target="_blank"
+              rel="noopener"
+              onClick={onVisitSite}
+              onAuxClick={onVisitSite}
+            >
               {label}
             </a>
           ) : (

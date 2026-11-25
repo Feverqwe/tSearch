@@ -2234,7 +2234,11 @@ for (const fixture of catalogueCases) {
     expect(requests).toEqual([{method: fixture.method ?? 'GET', query}]);
 
     if (fixture.state === 'login') {
+      await context.route(`${fixture.origin}/forum/login.php`, (route) =>
+        route.fulfill({body: html, contentType: 'text/html; charset=utf-8'}),
+      );
       const login = page.getByRole('button', {name: 'Sign in', exact: true});
+      await useRealTabFocus(context, page);
       await login.press('Enter');
       const loginLink = page.getByRole('link', {name: 'Sign in', exact: true});
       await expect(loginLink).toHaveAttribute('href', `${fixture.origin}/forum/login.php`);
@@ -2244,8 +2248,15 @@ for (const fixture of catalogueCases) {
       await expect(login).toBeFocused();
       await expect(loginLink).toHaveCount(0);
       await login.press('Enter');
+      const siteOpened = context.waitForEvent('page');
+      await loginLink.click();
+      const site = await siteOpened;
+      await site.waitForURL(`${fixture.origin}/forum/login.php`);
+      await site.bringToFront();
+      await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
+      expect(requests).toHaveLength(1);
       html = await readFile(new URL('./fixtures/trackers/rutracker.html', import.meta.url), 'utf8');
-      await page.getByRole('button', {name: 'Retry search', exact: true}).press('Enter');
+      await page.bringToFront();
       await expect(
         page.getByRole('link', {name: 'Public Domain Series', exact: true}),
       ).toBeVisible();
@@ -2285,4 +2296,230 @@ for (const fixture of catalogueCases) {
     }
     await expect(page.locator('.body__row')).toHaveCount(fixture.rows.length);
   });
+}
+
+test('ExKit reports failed and blank required fields even when the page contains an empty notice', async ({
+  extension,
+}) => {
+  const {context, worker, url} = extension;
+  const definition = prepareTrackerDefinition(
+    JSON.stringify({
+      version: 3,
+      type: 'kit',
+      description: {name: 'Fixture tracker'},
+      search: {url: 'https://fixture.test/search?q=%search%'},
+      selectors: {
+        row: {selector: 'table.results tr'},
+        title: {selector: '.release-title', pipeline: [{name: 'getText'}]},
+        url: {selector: '.release-title', pipeline: [{name: 'getProp', args: ['href']}]},
+      },
+    }),
+  );
+  await worker.evaluate(async (definition) => {
+    await chrome.storage.local.set({
+      profileId: 'fixture',
+      lastCheckUpdateAt: Math.floor(Date.now() / 1000),
+      trackers: {fixture: {id: 'fixture', ...definition}},
+    });
+    await chrome.storage.sync.set({
+      profiles: [{id: 'fixture', name: 'Fixture', trackers: [{id: 'fixture', options: {}}]}],
+    });
+  }, definition);
+  await context.route('https://fixture.test/search?*', async (route) => {
+    const query = new URL(route.request().url()).searchParams.get('q');
+    const cell = {
+      broken: '<span class="release-title">Example release</span>',
+      'blank-title': '<a class="release-title" href="/release/1"> </a>',
+      'missing-href': '<a class="release-title">Example release</a>',
+    }[query ?? ''];
+    const rows = cell ? `<tr><td>${cell}</td></tr>` : '';
+    await route.fulfill({
+      body: `<!doctype html><table class="results">${rows}</table><p class="message">No results found</p>`,
+      contentType: 'text/html',
+    });
+  });
+
+  const page = await context.newPage();
+  const search = (query: string) => page.goto(`${url}/index.html#/search?query=${query}`);
+  for (const query of ['broken', 'blank-title', 'missing-href']) {
+    await search(query);
+    await page.getByRole('button', {name: 'Tracker error', exact: true}).press('Enter');
+    await expect(page.getByText('Could not read the tracker’s search results.')).toBeVisible();
+    await expect(page.locator('.tracker__counter')).toHaveCount(0);
+  }
+
+  await search('empty');
+  await expect(page.locator('.tracker__counter')).toHaveText('0');
+});
+
+test('verification opens the responding origin and waits for the background tab to be visited', async ({
+  extension,
+}) => {
+  const {context, worker, url} = extension;
+  await worker.evaluate(async () => {
+    await chrome.storage.local.set({
+      profileId: 'api',
+      lastCheckUpdateAt: Math.floor(Date.now() / 1000),
+    });
+    await chrome.storage.sync.set({
+      profiles: [{id: 'api', name: 'API', trackers: [{id: 'thepiratebay', options: {}}]}],
+    });
+  });
+
+  let visited = false;
+  const requests: boolean[] = [];
+  await context.route(/^https?:\/\//, (route) => route.abort());
+  await context.route('https://apibay.org/', (route) =>
+    route.fulfill({body: '<title>API website</title>', contentType: 'text/html'}),
+  );
+  await context.route('https://apibay.org/q.php?*', (route) => {
+    requests.push(visited);
+    return visited
+      ? route.fulfill({json: [{id: '42', name: 'Example release'}]})
+      : route.fulfill({status: 403, headers: {'cf-mitigated': 'challenge'}});
+  });
+
+  const page = await context.newPage();
+  await page.goto(`${url}/index.html#/search?query=first`);
+  await useRealTabFocus(context, page);
+  const verify = page.getByRole('button', {name: 'Verify on the tracker site'});
+  await verify.press('Enter');
+  const link = page.getByRole('link', {name: 'Verify on the tracker site'});
+  await expect(link).toHaveAttribute('href', 'https://apibay.org');
+  const siteOpened = context.waitForEvent('page');
+  await link.click({button: 'middle'});
+  const site = await siteOpened;
+  await site.waitForURL('https://apibay.org/');
+
+  const unrelated = await context.newPage();
+  await unrelated.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
+  await page.bringToFront();
+  await expect(verify).toBeVisible();
+  expect(requests).toEqual([false]);
+
+  await site.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
+  visited = true;
+  await page.bringToFront();
+  await expect(page.getByRole('link', {name: 'Example release'})).toBeVisible();
+  expect(requests).toEqual([false, true]);
+});
+
+for (const changeQuery of [false, true]) {
+  test(
+    changeQuery
+      ? 'returning from verification keeps the new search query'
+      : 'returning from verification retries the failed page only once',
+    async ({extension}) => {
+      const {context, worker, url} = extension;
+      const origin = 'https://rutracker.org';
+      const first = await readFile(
+        new URL('./fixtures/trackers/rutracker.html', import.meta.url),
+        'utf8',
+      );
+      const second = first
+        .replaceAll('=42', '=43')
+        .replace('Public Domain Series', 'Second Page Series');
+      await worker.evaluate(async () => {
+        await chrome.storage.local.set({
+          profileId: 'verification',
+          lastCheckUpdateAt: Math.floor(Date.now() / 1000),
+        });
+        await chrome.storage.sync.set({
+          options: {singleResultTable: false},
+          profiles: [
+            {
+              id: 'verification',
+              name: 'Verification',
+              trackers: [{id: 'rutracker', options: {enableProxy: false}}],
+            },
+          ],
+        });
+      });
+
+      let verified = false;
+      const retryRequest = Promise.withResolvers<void>();
+      const releaseRetry = Promise.withResolvers<void>();
+      const requests: Array<{method: string; query: string | null; start: string | null}> = [];
+      await context.route(/^https?:\/\//, (route) => route.abort());
+      await context.route(origin + '/', async (route) => {
+        verified = true;
+        await route.fulfill({contentType: 'text/html', body: '<title>Tracker website</title>'});
+      });
+      await context.route(origin + '/forum/tracker.php?*', async (route) => {
+        const {searchParams} = new URL(route.request().url());
+        const start = searchParams.get('start');
+        const query = searchParams.get('nm');
+        requests.push({method: route.request().method(), query, start});
+        if (start && !verified) {
+          await route.fulfill({status: 403, headers: {'cf-mitigated': 'challenge'}});
+          return;
+        }
+        if (start) {
+          retryRequest.resolve();
+          await releaseRetry.promise;
+        }
+        const html = start
+          ? second
+          : query === 'first'
+            ? first +
+              '<div class="nav"><p><b>1</b><a class="pg" href="tracker.php?start=50">2</a></p></div>'
+            : first;
+        await route.fulfill({body: html, contentType: 'text/html; charset=utf-8'});
+      });
+
+      const page = await context.newPage();
+      const search = (query: string) => `${url}/index.html#/search?query=${query}`;
+      await page.goto(search('first'));
+      const firstRow = page.getByRole('link', {name: 'Public Domain Series'});
+      await expect(firstRow).toBeVisible();
+      await page.getByRole('button', {name: 'Load more'}).click();
+      const verify = page.getByRole('button', {name: 'Verify on the tracker site'});
+      await useRealTabFocus(context, page);
+      await verify.press('Enter');
+      const siteOpened = context.waitForEvent('page');
+      await page.getByRole('link', {name: 'Verify on the tracker site'}).click();
+      const site = await siteOpened;
+      await site.waitForURL(origin + '/');
+      await site.bringToFront();
+      await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
+      expect(requests).toHaveLength(2);
+
+      if (changeQuery) {
+        await page.goto(search('new'));
+        await expect(verify).toHaveCount(0);
+        await page.bringToFront();
+        await expect(firstRow).toBeVisible();
+      } else {
+        await page.bringToFront();
+        try {
+          await retryRequest.promise;
+          await page.evaluate(() => {
+            window.dispatchEvent(new Event('focus'));
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+        } finally {
+          releaseRetry.resolve();
+        }
+        await expect(page.getByRole('link', {name: 'Second Page Series'})).toBeVisible();
+        await expect(firstRow).toBeVisible();
+        await expect(page.locator('.tracker__counter')).toHaveText('2');
+      }
+      await expect(page.locator('.tracker__icon-loading')).toHaveCount(0);
+      expect(requests).toEqual([
+        {method: 'POST', query: 'first', start: null},
+        {method: 'GET', query: 'first', start: '50'},
+        changeQuery
+          ? {method: 'POST', query: 'new', start: null}
+          : {method: 'GET', query: 'first', start: '50'},
+      ]);
+    },
+  );
+}
+
+async function useRealTabFocus(context: BrowserContext, page: import('@playwright/test').Page) {
+  const session = await context.newCDPSession(page);
+  await session.send('Emulation.setFocusEmulationEnabled', {enabled: false});
+  await page.bringToFront();
 }

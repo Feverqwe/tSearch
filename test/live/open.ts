@@ -14,6 +14,7 @@ if (destination && !['http:', 'https:'].includes(destination.protocol)) {
 await mkdir(profileDir, {recursive: true, mode: 0o700});
 const flags = [
   `--user-data-dir=${profileDir}`,
+  '--remote-debugging-port=9222',
   // Preserve the keychain mode used by the existing Playwright profile on macOS.
   ...(process.platform === 'darwin' ? ['--password-store=basic', '--use-mock-keychain'] : []),
   destination?.href ?? 'chrome://extensions/',

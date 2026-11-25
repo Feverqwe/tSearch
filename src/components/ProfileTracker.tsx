@@ -1,4 +1,4 @@
-import {useContext, useEffect} from 'react';
+import {type MouseEvent, useContext, useEffect} from 'react';
 
 import {observer} from 'mobx-react-lite';
 
@@ -74,19 +74,48 @@ const Tracker = observer(function Tracker({
   }
 
   const httpStatus = trackerSearchStore?.httpStatus;
-  const errorMessage = httpStatus
-    ? chrome.i18n.getMessage('tracker_http_error', [String(httpStatus)])
-    : trackerSearchStore?.errorMessage;
+  const verificationRequired = trackerSearchStore?.errorCode === 'TRACKER_VERIFICATION_REQUIRED';
+  let errorMessage = trackerSearchStore?.errorMessage;
+  if (httpStatus) {
+    errorMessage = chrome.i18n.getMessage('tracker_http_error', [String(httpStatus)]);
+  } else if (trackerSearchStore?.errorCode === 'TRACKER_PARSE_ERROR') {
+    errorMessage = chrome.i18n.getMessage('tracker_parse_error');
+  }
+
+  const siteUrl = tracker.meta.trackerURL;
+  const loginUrl = authRequired?.url;
+  const verificationUrl = trackerSearchStore?.verificationUrl;
+  const canVisitSite = authRequired || verificationRequired || httpStatus === 403;
+
+  function handleSiteVisit(event: MouseEvent<HTMLAnchorElement>) {
+    const url = event.currentTarget.href;
+    if (!searchStore || event.altKey || event.button > 1 || !/^https?:\/\//i.test(url)) return;
+    event.preventDefault();
+    const modifiedClick = event.button === 1 || event.ctrlKey || event.metaKey;
+    void searchStore.openSiteForRetry(tracker.id, url, {
+      active: !modifiedClick || event.shiftKey,
+      newWindow: event.shiftKey && !modifiedClick,
+    });
+  }
 
   return (
     <TrackerRow
       id={tracker.id}
       name={tracker.meta.name}
-      siteUrl={tracker.meta.trackerURL}
+      siteUrl={siteUrl}
       iconUrl={tracker.getIconUrl() || blankSvg}
       selected={root.profiles.isSelectedTracker(tracker.id)}
       status={status}
-      login={authRequired ? {url: authRequired.url ?? undefined} : undefined}
+      login={
+        authRequired
+          ? {url: loginUrl && /^https?:\/\//i.test(loginUrl) ? loginUrl : siteUrl}
+          : undefined
+      }
+      verificationRequired={verificationRequired}
+      verificationUrl={
+        verificationUrl && /^https?:\/\//i.test(verificationUrl) ? verificationUrl : siteUrl
+      }
+      onVisitSite={canVisitSite ? handleSiteVisit : undefined}
       errorMessage={errorMessage}
       count={countText}
       onSelect={handleClick}

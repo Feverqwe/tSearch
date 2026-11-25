@@ -7,7 +7,11 @@ const {setTimeout: delay} = require('node:timers/promises');
 const {createFetch} = require('./fetch.cjs');
 
 const connectionFile = path.resolve(__dirname, '../../dist/bridge-connection.json');
-const notRunning = 'Open the test Chrome profile and connect tSearch Test Bridge';
+class BridgeConnectionError extends Error {
+  constructor(cause) {
+    super('Open the test Chrome profile and connect tSearch Test Bridge', {cause});
+  }
+}
 
 async function startLiveBridge(temporaryDir, transport, file = connectionFile, {restart} = {}) {
   const socketPath =
@@ -109,8 +113,7 @@ function connectLiveBridge(file = connectionFile) {
     try {
       return JSON.parse(await readFile(file, 'utf8'));
     } catch (error) {
-      if (error.code === 'ENOENT') throw new Error(notRunning, {cause: error});
-      throw error;
+      throw new BridgeConnectionError(error);
     }
   }
 
@@ -148,8 +151,8 @@ function connectLiveBridge(file = connectionFile) {
       if ('error' in reply) throw new Error(reply.error);
       return reply.result;
     } catch (error) {
-      if (['ENOENT', 'ECONNREFUSED'].includes(error.code)) {
-        throw new Error(notRunning, {cause: error});
+      if (['ENOENT', 'ECONNREFUSED', 'ECONNRESET'].includes(error.code)) {
+        throw new BridgeConnectionError(error);
       }
       throw error;
     }
@@ -162,4 +165,4 @@ async function readJson(stream) {
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 
-module.exports = {connectLiveBridge, startLiveBridge};
+module.exports = {BridgeConnectionError, connectLiveBridge, startLiveBridge};

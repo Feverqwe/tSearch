@@ -22,6 +22,7 @@
     "test": "npm run internal:build:production && npm run internal:package:zip && node --test test/*.test.ts \"src/**/__tests__/*.test.ts\" \"packages/**/__tests__/*.test.ts\"",
     "test:browser": "npm run internal:build:production && playwright test",
     "test:browser:live": "npm run internal:build:production && playwright test -c test/live/playwright.config.ts",
+    "check:trackers": "npm run internal:build:production && node test/live/check-trackers.ts",
     "storybook": "storybook dev -p 6006 --no-open --no-version-updates",
     "storybook:build": "storybook build",
     "internal:build:production": "rspack build --mode production",

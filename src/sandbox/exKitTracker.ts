@@ -1,5 +1,6 @@
 import {isNumber, isString} from '../tools/assertType';
 import encodeCp1251 from '../tools/encodeCp1251';
+import {ErrorWithCode} from '../tools/errors';
 import exKitGetDoc from '../tools/exKitGetDoc';
 import exKitNormalizeUrl from '../tools/exKitNormalizeUrl';
 import type {TrackerRequestOptions, TrackerResponse} from '../tools/exKitRequest';
@@ -140,8 +141,10 @@ export default class ExKitTracker {
     let rows: Element[];
     try {
       rows = sizzleQuerySelectorAll(doc, selectors.row.selector);
-    } catch (error) {
-      if (!issues) throw error;
+    } catch {
+      if (!issues) {
+        throw new ErrorWithCode('Invalid search result selector', 'TRACKER_PARSE_ERROR');
+      }
       issues.push({field: 'row', reason: selectors.row.selector ? 'selector' : 'no_match'});
       return {results: [], nextPageUrl: null};
     }
@@ -149,14 +152,20 @@ export default class ExKitTracker {
     if (selectors.skipFromEnd) rows.splice(-selectors.skipFromEnd);
 
     if (issues && !rows.length) issues.push({field: 'row', reason: 'no_match'});
+    let parseError: ErrorWithCode | undefined;
     const results = rows.flatMap((row, index) => {
       try {
         return [this.parseRow(session, row, issues, index + 1)];
       } catch (error) {
+        if (error instanceof ErrorWithCode && error.code === 'TRACKER_PARSE_ERROR') {
+          parseError ??= error;
+        }
         if (!issues) console.error('Unable to parse tracker result', error);
         return [];
       }
     });
+
+    if (!issues && results.length === 0 && parseError) throw parseError;
 
     let nextPageUrl: string | null = null;
     if (
@@ -192,6 +201,7 @@ export default class ExKitTracker {
     const result: Partial<Record<ResultField, number | string>> = {};
     const cache = new Map<string, Node | null>();
     const errors = [];
+    let requiredFieldFailed = false;
     for (const field of resultFields) {
       const selector = this.code.selectors[field];
       if (!selector || (issues && !selector.selector)) {
@@ -203,6 +213,12 @@ export default class ExKitTracker {
       try {
         result[field] = this.readField(session, row, field, selector, cache, Boolean(issues));
       } catch (error) {
+        if (
+          (field === 'title' || field === 'url') &&
+          (!cache.has(selector.selector) || cache.get(selector.selector))
+        ) {
+          requiredFieldFailed = true;
+        }
         errors.push({field, error});
         issues?.push({...extractionIssue(field, error), row: rowNumber});
       }
@@ -214,7 +230,11 @@ export default class ExKitTracker {
       typeof result.url !== 'string' ||
       !result.url
     ) {
-      throw Object.assign(new Error('A tracker result requires a title and URL'), {errors});
+      const message = 'A tracker result requires a title and URL';
+      const error = requiredFieldFailed
+        ? new ErrorWithCode(message, 'TRACKER_PARSE_ERROR')
+        : new Error(message);
+      throw Object.assign(error, {errors});
     }
     if (!issues && errors.length) console.warn('Some tracker fields could not be parsed', errors);
     return {
@@ -256,7 +276,9 @@ export default class ExKitTracker {
       return isNumber(typeof value === 'number' ? value : Number.parseInt(isString(value), 10));
     }
     const text = isString(value);
-    if (diagnose && !text.trim()) throw new FieldError('value');
+    if ((diagnose || field === 'title' || field === 'url') && !text.trim()) {
+      throw new FieldError('value');
+    }
     if (!linkFields.has(field)) return text;
     const link = exKitNormalizeUrl(session.response!.url, text);
     if (diagnose) {

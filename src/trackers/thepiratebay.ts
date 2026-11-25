@@ -24,16 +24,34 @@ API_event('search', async ({query}): Promise<TrackerResult> => {
   search.searchParams.set('cat', '0');
 
   const response = await API_request(search.href);
-  const records: unknown = JSON.parse(response.body);
-  if (!Array.isArray(records)) throw new Error('Unexpected The Pirate Bay search response');
+  let records: unknown;
+  try {
+    records = JSON.parse(response.body);
+  } catch {
+    throw invalidSearchResponse();
+  }
+  if (!Array.isArray(records)) throw invalidSearchResponse();
 
   const results = records.flatMap((record) => {
     const item = parseResult(record);
     return item ? [item] : [];
   });
 
+  if (
+    !results.length &&
+    records.length &&
+    !(records.length === 1 && readInteger(records[0]?.id) === 0)
+  ) {
+    throw invalidSearchResponse();
+  }
   return {success: true, results, nextPageRequest: null};
 });
+
+function invalidSearchResponse() {
+  return Object.assign(new Error('Unexpected The Pirate Bay search response'), {
+    code: 'TRACKER_PARSE_ERROR',
+  });
+}
 
 function parseResult(record: unknown): TrackerItem | null {
   if (!record || typeof record !== 'object') return null;

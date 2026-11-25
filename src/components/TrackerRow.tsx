@@ -1,4 +1,4 @@
-import {useRef} from 'react';
+import {type MouseEventHandler, useRef} from 'react';
 
 import getTrackerIconClassName from '../tools/getTrackerIconClassName';
 
@@ -13,10 +13,13 @@ interface TrackerRowProps {
   selected?: boolean;
   status?: 'idle' | 'loading' | 'error' | 'missing';
   login?: {url?: string};
+  verificationRequired?: boolean;
+  verificationUrl?: string;
   errorMessage?: string;
   count?: string;
   onSelect?: () => void;
   onRetry?: () => void;
+  onVisitSite?: MouseEventHandler<HTMLAnchorElement>;
 }
 
 export default function TrackerRow({
@@ -27,10 +30,13 @@ export default function TrackerRow({
   selected,
   status = 'idle',
   login,
+  verificationRequired,
+  verificationUrl,
   errorMessage,
   count,
   onSelect,
   onRetry,
+  onVisitSite,
 }: TrackerRowProps) {
   const nameButton = useRef<HTMLButtonElement>(null);
   const iconClass = getTrackerIconClassName(id);
@@ -40,7 +46,9 @@ export default function TrackerRow({
       ? 'tracker_unavailable'
       : status === 'loading'
         ? 'search_loading'
-        : 'tracker_error',
+        : verificationRequired
+          ? 'tracker_verify'
+          : 'tracker_error',
   );
 
   const description = login ? loginLabel : status !== 'idle' ? statusLabel : '';
@@ -52,8 +60,11 @@ export default function TrackerRow({
         <a
           className={`tracker__icon tracker__link ${iconClass}`}
           target="_blank"
+          rel="noopener"
           href={siteUrl}
           aria-label={siteUrl}
+          onClick={onVisitSite}
+          onAuxClick={onVisitSite}
         />
       ) : (
         <span className={`tracker__icon ${iconClass}`} aria-hidden="true" />
@@ -79,6 +90,8 @@ export default function TrackerRow({
           <TrackerStatusPanel
             label={login ? loginLabel : statusLabel}
             login={login}
+            linkUrl={login?.url ?? (verificationRequired ? verificationUrl : undefined)}
+            onVisitSite={onVisitSite}
             errorMessage={errorMessage}
             onRetry={
               onRetry &&

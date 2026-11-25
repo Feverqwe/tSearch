@@ -1,6 +1,7 @@
 import {serializeError} from 'serialize-error';
 
 import arrayBufferToBase64 from './tools/arrayBufferToBase64';
+import {requiresTrackerVerification, trackerVerificationError} from './tools/errors';
 import {type TabProxyRequest, type TabProxyResult, tabProxyPort} from './tools/tabProxy';
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -42,6 +43,9 @@ async function fetchInTab({
     target,
     approvedOrigin === undefined ? options : {...options, mode: 'same-origin'},
   );
+  if (requiresTrackerVerification(response.headers)) {
+    throw trackerVerificationError(response.url || target.href);
+  }
   if (!response.ok) {
     throw Object.assign(new Error(`HTTP ${response.status}`), {
       statusCode: response.status,

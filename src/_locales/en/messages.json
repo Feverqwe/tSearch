@@ -1837,5 +1837,11 @@
     },
     "tracker_http_error": {
         "message": "The tracker returned HTTP $1."
+    },
+    "tracker_parse_error": {
+        "message": "Could not read the tracker’s search results."
+    },
+    "tracker_verify": {
+        "message": "Verify on the tracker site"
     }
 }

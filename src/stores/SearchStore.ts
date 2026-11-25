@@ -20,6 +20,8 @@ interface TrackerSearch {
   state: SearchState;
   nextQuery?: NextPage | null;
   authRequired?: {url: string | null};
+  verificationUrl?: string;
+  errorCode?: 'TRACKER_PARSE_ERROR' | 'TRACKER_VERIFICATION_REQUIRED';
   errorMessage?: string;
   httpStatus?: number;
   loadedPages?: Set<string>;
@@ -35,6 +37,7 @@ export default class SearchStore {
   trackerSearch = observable.map<string, TrackerSearch>([], {deep: false});
   categoryId: number | undefined = undefined;
   private readonly urls = new Set<string>();
+  private readonly retryOnReturn = new Map<number, {trackerId: string; visited: boolean}>();
   private readonly queryHighlightMap: HighlightMap;
   private readonly queryRateScheme: RateScheme;
   readonly rankingTime = Date.now() / 1000;
@@ -47,7 +50,10 @@ export default class SearchStore {
     this.root = root;
     this.queryHighlightMap = highlight.getMap(query);
     this.queryRateScheme = rate.getScheme(query);
-    makeAutoObservable<this, 'urls' | 'queryHighlightMap' | 'queryRateScheme' | 'root' | 'closed'>(
+    makeAutoObservable<
+      this,
+      'urls' | 'retryOnReturn' | 'queryHighlightMap' | 'queryRateScheme' | 'root' | 'closed'
+    >(
       this,
       {
         id: false,
@@ -56,6 +62,7 @@ export default class SearchStore {
         pages: false,
         trackerSearch: false,
         urls: false,
+        retryOnReturn: false,
         closed: false,
         queryHighlightMap: false,
         queryRateScheme: false,
@@ -78,6 +85,46 @@ export default class SearchStore {
     const failed = this.trackerSearch.get(id);
     if (this.closed || failed?.state !== 'error' || !failed.retryPage) return;
     return this.searchTracker(id, Boolean(failed.nextQuery), failed.retryPage);
+  }
+
+  async openSiteForRetry(
+    id: string,
+    url: string,
+    {active, newWindow}: {active: boolean; newWindow: boolean},
+  ) {
+    const failed = this.trackerSearch.get(id);
+    let tabId: number | undefined;
+    try {
+      const tab = newWindow
+        ? (await chrome.windows.create({url: 'about:blank'}))?.tabs?.[0]
+        : await chrome.tabs.create({url: 'about:blank', active: false});
+      tabId = tab?.id;
+      if (tabId === undefined) return;
+      if (!this.closed && failed?.state === 'error' && this.trackerSearch.get(id) === failed) {
+        this.retryOnReturn.set(tabId, {trackerId: id, visited: Boolean(tab?.active)});
+      }
+      await chrome.tabs.update(tabId, {url, active: active || undefined});
+    } catch (error) {
+      if (tabId !== undefined) this.retryOnReturn.delete(tabId);
+      logger.error('Could not open the tracker site', error);
+    }
+  }
+
+  markTrackerTabVisited(tabId: number) {
+    const visit = this.retryOnReturn.get(tabId);
+    if (visit) visit.visited = true;
+  }
+
+  forgetUnvisitedTrackerTab(tabId: number) {
+    if (!this.retryOnReturn.get(tabId)?.visited) this.retryOnReturn.delete(tabId);
+  }
+
+  onReturnFromSite() {
+    for (const [tabId, {trackerId, visited}] of this.retryOnReturn) {
+      if (!visited) continue;
+      this.retryOnReturn.delete(tabId);
+      void this.retryTracker(trackerId);
+    }
   }
 
   setCategoryId(categoryId?: number) {
@@ -132,6 +179,9 @@ export default class SearchStore {
     const previous = this.trackerSearch.get(id);
     const nextQuery = next ? previous?.nextQuery : undefined;
     if (next && !nextQuery) return;
+    for (const [tabId, {trackerId}] of this.retryOnReturn) {
+      if (trackerId === id) this.retryOnReturn.delete(tabId);
+    }
     const loadedPages = next ? (previous?.loadedPages ?? new Set<string>()) : undefined;
     this.trackerSearch.set(id, {state: 'pending', nextQuery});
     const tracker = this.root.trackers.getTrackerById(id);
@@ -175,18 +225,21 @@ export default class SearchStore {
     } catch (error) {
       if (this.closed) return;
       let authRequired: TrackerSearch['authRequired'];
+      let verificationUrl: string | undefined;
+      let errorCode: TrackerSearch['errorCode'];
       let errorMessage: string | undefined;
       let httpStatus: number | undefined;
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'AUTH_REQUIRED') {
-        authRequired = {url: 'url' in error && typeof error.url === 'string' ? error.url : null};
+      const details = error && typeof error === 'object' ? error : {};
+      const code = 'code' in details ? details.code : undefined;
+      const url = 'url' in details && typeof details.url === 'string' ? details.url : undefined;
+      if (code === 'AUTH_REQUIRED') {
+        authRequired = {url: url ?? null};
       } else {
-        if (
-          error instanceof Error &&
-          error.name === 'StatusCodeError' &&
-          'statusCode' in error &&
-          typeof error.statusCode === 'number'
-        ) {
-          httpStatus = error.statusCode;
+        if (code === 'TRACKER_PARSE_ERROR' || code === 'TRACKER_VERIFICATION_REQUIRED') {
+          errorCode = code;
+          if (code === 'TRACKER_VERIFICATION_REQUIRED') verificationUrl = url;
+        } else if ('statusCode' in details && typeof details.statusCode === 'number') {
+          httpStatus = details.statusCode;
         } else if (error instanceof Error) errorMessage = error.message;
         else if (typeof error === 'string') errorMessage = error;
         logger.error(`[${id}] search failed`, error);
@@ -195,6 +248,8 @@ export default class SearchStore {
         this.trackerSearch.set(id, {
           state: 'error',
           authRequired,
+          verificationUrl,
+          errorCode,
           errorMessage,
           httpStatus,
           nextQuery,
@@ -223,6 +278,7 @@ export default class SearchStore {
 
   dispose() {
     this.closed = true;
+    this.retryOnReturn.clear();
   }
 
   getResultCountByTrackerId(id: string) {

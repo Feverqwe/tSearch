@@ -1,3 +1,7 @@
+export class BridgeConnectionError extends Error {
+  constructor(cause: unknown);
+}
+
 export function connectLiveBridge(file?: string): {
   fetch(
     input: string | URL | Request,

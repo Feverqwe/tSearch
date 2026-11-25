@@ -1835,6 +1835,12 @@
   "catalog_open_source_file": {
     "message": "Открыть файл в репозитории"
   },
+  "tracker_parse_error": {
+   "message": "Не удалось разобрать результаты поиска на трекере."
+  },
+  "tracker_verify": {
+   "message": "Пройти проверку на сайте трекера"
+  },
   "tracker_http_error": {
     "message": "Трекер ответил с кодом HTTP $1."
   }

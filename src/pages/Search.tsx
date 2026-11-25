@@ -42,6 +42,25 @@ export default observer(function Search({query}: {query: string}) {
     session?.profileId === profileId && session?.search.query === query
       ? session.search
       : undefined;
+
+  useEffect(() => {
+    if (!search) return;
+    const onReturn = () => {
+      if (!document.hidden && document.hasFocus()) search.onReturnFromSite();
+    };
+    const onActivated = ({tabId}: {tabId: number}) => search.markTrackerTabVisited(tabId);
+    chrome.tabs.onActivated.addListener(onActivated);
+    chrome.tabs.onRemoved.addListener(search.forgetUnvisitedTrackerTab);
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      chrome.tabs.onActivated.removeListener(onActivated);
+      chrome.tabs.onRemoved.removeListener(search.forgetUnvisitedTrackerTab);
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [search]);
+
   return (
     <SearchLayout
       header={<Header searchPending={search?.waitingForFirstResponse} />}

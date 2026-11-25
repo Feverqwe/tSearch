@@ -29,3 +29,14 @@ export class ErrorWithCode extends Error {
     this.code = code;
   }
 }
+
+export function requiresTrackerVerification(headers: Headers) {
+  return headers.get('cf-mitigated') === 'challenge';
+}
+
+export function trackerVerificationError(url: string) {
+  return Object.assign(
+    new ErrorWithCode('Tracker verification required', 'TRACKER_VERIFICATION_REQUIRED'),
+    {url: new URL(url).origin},
+  );
+}
